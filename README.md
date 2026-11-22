@@ -8,12 +8,22 @@ An automated, menu-driven Bash toolkit for deploying, configuring, and managing 
 1. [Project Overview & Purpose](#project-overview--purpose)
 2. [Operating System Requirements](#operating-system-requirements)
 3. [Architecture & Safety Design](#architecture--safety-design)
-4. [Installation & Setup](#installation--setup)
-5. [Usage & Menu Guide](#usage--menu-guide)
-6. [Printer & Queue Management](#printer--queue-management)
-7. [Access Control Management](#access-control-management)
-8. [Network Sharing & Security Hardening](#network-sharing--security-hardening)
-9. [Dry-Run Mode & Non-Destructive Testing](#dry-run-mode--non-destructive-testing)
+4. [Quick Start & Installation](#quick-start--installation)
+5. [Complete Step-by-Step Setup & Demonstration Walkthrough](#complete-step-by-step-setup--demonstration-walkthrough)
+   - [Phase 1: Environment & Permissions Setup](#phase-1-environment--permissions-setup)
+   - [Phase 2: CLI Options & Syntax Checks](#phase-2-cli-options--syntax-checks)
+   - [Phase 3: Dry-Run Mode Demonstration](#phase-3-dry-run-mode-demonstration)
+   - [Phase 4: Live Preflight & Package Installation](#phase-4-live-preflight--package-installation)
+   - [Phase 5: Creating the Virtual PDF Queue](#phase-5-creating-the-virtual-pdf-queue)
+   - [Phase 6: Submitting Safe Test Print Jobs](#phase-6-submitting-safe-test-print-jobs)
+   - [Phase 7: Queue State Controls (Pause, Resume, Reject, Accept)](#phase-7-queue-state-controls-pause-resume-reject-accept)
+   - [Phase 8: User & Group Access Control (ACLs)](#phase-8-user--group-access-control-acls)
+   - [Phase 9: Trusted Lab Subnet Network Sharing](#phase-9-trusted-lab-subnet-network-sharing)
+   - [Phase 10: Queue Removal Safeguards & Cleanup](#phase-10-queue-removal-safeguards--cleanup)
+6. [Interactive Menu Reference](#interactive-menu-reference)
+7. [Printer & Queue Management Theory](#printer--queue-management-theory)
+8. [Access Control Management](#access-control-management)
+9. [Network Sharing & Security Hardening](#network-sharing--security-hardening)
 10. [Troubleshooting & Diagnostic Commands](#troubleshooting--diagnostic-commands)
 
 ---
@@ -60,40 +70,207 @@ This toolkit bridges operating system theory and administrative practice by prov
 
 ---
 
-## Installation & Setup
+## Quick Start & Installation
 
-1. **Clone or Download the Repository**:
-   ```bash
-   git clone <repo-url> /path/to/Print-Server
-   cd /path/to/Print-Server
-   ```
+Clone the repository and enter the directory:
 
-2. **Grant Execution Permissions**:
-   ```bash
-   chmod +x cups-toolkit.sh
-   ```
+```bash
+git clone https://github.com/munsidev/Print-Server.git
+cd Print-Server
+```
 
-3. **Verify Syntax (Safe on Any Host)**:
-   ```bash
-   bash -n cups-toolkit.sh
-   ./cups-toolkit.sh --help
-   ```
+Ensure execute permissions are granted:
+
+```bash
+chmod +x cups-toolkit.sh
+```
+
+Launch the interactive toolkit:
+
+```bash
+./cups-toolkit.sh
+```
 
 ---
 
-## Usage & Menu Guide
+## Complete Step-by-Step Setup & Demonstration Walkthrough
 
-The toolkit can be executed interactively or with quick-check command-line flags.
+Follow these sequential steps to demonstrate every capability of the toolkit in an academic presentation or lab evaluation.
 
-### Command-Line Arguments:
-- `./cups-toolkit.sh`: Launches the interactive menu.
-- `./cups-toolkit.sh -d` or `--dry-run`: Launches the menu with Dry-Run mode enabled by default.
-- `./cups-toolkit.sh -c` or `--check`: Runs non-destructive preflight checks and exits.
-- `./cups-toolkit.sh -l` or `--list`: Displays existing print queues and exits.
-- `./cups-toolkit.sh -h` or `--help`: Displays the help menu.
-- `./cups-toolkit.sh -v` or `--version`: Displays version information.
+### Phase 1: Environment & Permissions Setup
 
-### Main Menu Options:
+If you downloaded or extracted the repository archive on Ubuntu, file permissions may need to be explicitly set:
+
+```bash
+cd ~/Downloads/Print-Server   # Adjust if cloned elsewhere
+chmod +x cups-toolkit.sh
+```
+
+Confirm that the script parses cleanly without syntax errors:
+
+```bash
+bash -n cups-toolkit.sh
+```
+*(If no output appears, syntax validation passed successfully).*
+
+---
+
+### Phase 2: CLI Options & Syntax Checks
+
+Demonstrate that the script complies with standard Unix CLI conventions:
+
+```bash
+# Display version information
+./cups-toolkit.sh --version
+
+# Display usage and CLI flags
+./cups-toolkit.sh --help
+
+# Run automated preflight check from CLI
+./cups-toolkit.sh --check
+```
+
+---
+
+### Phase 3: Dry-Run Mode Demonstration
+
+Demonstrate safety mechanisms to an evaluator without modifying system packages or configuration:
+
+```bash
+./cups-toolkit.sh --dry-run
+```
+
+1. Select **`1`** (`Preflight Check`): Inspect OS release and tool detection.
+2. Select **`4`** (`Add / Configure a Print Queue`):
+   - Queue Name: `DemoQueue`
+   - Device URI: `1` (`cups-pdf:/`)
+   - Description: `Dry Run Virtual Spooler`
+   - Location: `OS Lab`
+   - Driver Mode: `1`
+   - Confirm with `y`
+   - **Key Observation**: Point out the `[DRY-RUN] Would execute: ...` log lines. The toolkit simulates `lpadmin`, `cupsaccept`, and `cupsenable` without executing them.
+3. Select **`0`** to exit the dry-run session.
+
+---
+
+### Phase 4: Live Preflight & Package Installation
+
+Launch the live management interface:
+
+```bash
+./cups-toolkit.sh
+```
+
+1. Select **`1`** (`System & Environment Preflight Check`):
+   - Confirms Ubuntu detection.
+   - Verifies user has active `sudo` privileges.
+   - Detects whether `cupsd` is installed or running.
+2. Select **`2`** (`Install / Update CUPS & Virtual PDF Spooler`):
+   - Review the detailed package breakdown displayed on screen (`cups`, `cups-client`, `cups-bsd`, `cups-filters`, `printer-driver-cups-pdf`).
+   - Confirm with **`y`**.
+   - The toolkit invokes `apt-get update` and installs the CUPS suite, then enables and starts `cups.service`.
+3. Select **`8`** (`View Service & Print Job Status`):
+   - Confirm that `systemd` reports `active (running)`.
+
+---
+
+### Phase 5: Creating the Virtual PDF Queue
+
+To test printing without physical hardware, configure a virtual PDF queue:
+
+1. Select **`4`** (`Add / Configure a Print Queue`).
+2. Input the following parameters:
+   - **Queue Name**: `Lab-PDF-Spooler`
+   - **Device URI Choice**: `1` (Virtual PDF Printer: `cups-pdf:/`)
+   - **Description**: `OS Lab Virtual PDF Printer`
+   - **Location**: `Lab Room 101`
+   - **Driver Mode**: `1` (Generic CUPS-PDF)
+   - **Confirm**: Type **`y`**
+3. Select **`3`** (`List Print Queues & Discovered Printers`):
+   - Verify that `Lab-PDF-Spooler` appears in the list with state `idle. enabled`.
+
+---
+
+### Phase 6: Submitting Safe Test Print Jobs
+
+1. Select **`9`** (`Submit Safe Test Print Job`).
+2. Enter the target queue name: `Lab-PDF-Spooler`
+3. Confirm submission with **`y`**.
+4. In another terminal window, inspect the generated PDF artifact:
+   ```bash
+   ls -lh ~/PDF/ || ls -lh /var/spool/cups-pdf/$USER/
+   ```
+5. View the PDF document using any PDF viewer:
+   ```bash
+   evince ~/PDF/*.pdf &
+   ```
+   *(The document contains a test banner with timestamp, hostname, and user authentication metadata).*
+
+---
+
+### Phase 7: Queue State Controls (Pause, Resume, Reject, Accept)
+
+Demonstrate the two-dimensional state space of Unix print queues:
+
+1. Select **`5`** (`Pause / Resume / Accept / Reject Queue State`):
+   - Queue Name: `Lab-PDF-Spooler`
+   - Choose **`2`** (`Pause Queue` / `cupsdisable`).
+2. Select **`8`** (`View Service & Job Status`):
+   - Notice the status shows: `printer Lab-PDF-Spooler disabled`.
+3. Return to **`5`**:
+   - Queue Name: `Lab-PDF-Spooler`
+   - Choose **`1`** (`Resume Queue` / `cupsenable`).
+4. Select **`8`**:
+   - Notice the status transitions back to: `printer Lab-PDF-Spooler is idle. enabled`.
+
+---
+
+### Phase 8: User & Group Access Control (ACLs)
+
+1. Select **`6`** (`Configure Queue Access Control`).
+2. Enter Queue Name: `Lab-PDF-Spooler`.
+3. Select Option **`2`** (`Allow ONLY specific users`).
+4. Enter authorized usernames: `student1,alice` (or your Ubuntu username).
+5. Open a separate terminal to verify the CUPS ACL directive:
+   ```bash
+   lpoptions -p Lab-PDF-Spooler | tr ' ' '\n' | grep 'requesting-user-name-allowed'
+   ```
+   *(Expected output: `requesting-user-name-allowed=student1,alice`)*.
+6. Return to Option **`6`** and choose **`1`** (`Allow ALL users`) to reset the queue policy.
+
+---
+
+### Phase 9: Trusted Lab Subnet Network Sharing
+
+1. Select **`7`** (`Configure Trusted Lab Subnet Network Sharing`).
+2. Enter your authorized private lab IPv4 CIDR (e.g., `192.168.1.0/24` or your VM subnet `192.168.56.0/24`).
+3. Review the proposed security configuration and confirm with **`y`**.
+4. Highlight the security protections applied:
+   - A backup was saved in `/etc/cups/toolkit_backups/cupsd.conf.bak.<TIMESTAMP>`.
+   - `cupsd -t` verified configuration syntax.
+   - The `<Location /admin>` block **remains locked to `localhost`**, preventing remote administrative tampering.
+   - To check manually in terminal:
+     ```bash
+     grep -A 5 '<Location />' /etc/cups/cupsd.conf
+     grep -A 5 '<Location /admin>' /etc/cups/cupsd.conf
+     ```
+
+---
+
+### Phase 10: Queue Removal Safeguards & Cleanup
+
+1. Select **`10`** (`Remove a Print Queue`).
+2. Enter Queue Name: `Lab-PDF-Spooler`.
+3. The toolkit checks for active/pending jobs before proceeding.
+4. Confirm deletion with **`y`**.
+5. Select **`3`** to verify the queue is no longer registered.
+6. Select **`12`** (`View Toolkit Action Logs`) to review the timestamped audit trail in `cups-toolkit.log`.
+7. Select **`0`** to exit the toolkit.
+
+---
+
+## Interactive Menu Reference
+
 ```text
 ================================================================
   CUPS Print Server Setup & Management Toolkit (v1.0.0)
@@ -117,7 +294,7 @@ The toolkit can be executed interactively or with quick-check command-line flags
 
 ---
 
-## Printer & Queue Management
+## Printer & Queue Management Theory
 
 ### 1. Adding a Queue (Option 4)
 When adding a printer queue, the toolkit collects:
@@ -148,7 +325,7 @@ In Unix printing, queue operations fall into two distinct state dimensions:
 
 ## Access Control Management
 
-CUPS implements access control lists (ACLs) per queue using the `lpadmin -u` directive. Option 6 allows administrators to configure:
+CUPS implements access control lists (ACLs) per queue using the `lpadmin -u` directive:
 
 1. **Unrestricted Access**:
    ```bash
@@ -194,23 +371,11 @@ The toolkit strictly enforces safe network sharing (Option 7):
 
 ---
 
-## Dry-Run Mode & Non-Destructive Testing
-
-Dry-Run mode can be activated via:
-- The command-line flag: `./cups-toolkit.sh --dry-run`
-- Menu Option 11 (toggle on/off at runtime)
-
-In Dry-Run mode:
-- Commands that modify the operating system (`apt-get`, `systemctl`, `lpadmin`, editing `/etc/cups/cupsd.conf`) are **intercepted and previewed** with `[DRY-RUN] Would execute: ...`.
-- No files are overwritten and no services are restarted.
-- Allows students to explore the full lifecycle and inspect generated commands without root access or hardware.
-
----
-
 ## Troubleshooting & Diagnostic Commands
 
 | Issue | Cause | Resolution Command |
 |---|---|---|
+| `bash: ./cups-toolkit.sh: Permission denied` | Execute bit not set | `chmod +x cups-toolkit.sh` |
 | `lpstat: Bad file descriptor` or `No server` | CUPS daemon is stopped | `sudo systemctl restart cups` |
 | `client-error-not-authorized` | User lacks administrative rights | Add user to `lpadmin` group: `sudo usermod -aG lpadmin $USER` |
 | Job stuck in queue | Queue is paused or backend failed | Resume queue: `sudo cupsenable <queue>` or check logs: `sudo journalctl -u cups -e` |
