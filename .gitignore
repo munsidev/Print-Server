@@ -1,0 +1,11 @@
+# Local logs
+*.log
+cups-toolkit.log
+
+# Temporary backups
+cups_backups/
+*.bak*
+
+# OS specific files
+.DS_Store
+Thumbs.db
