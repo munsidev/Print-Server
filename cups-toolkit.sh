@@ -136,6 +136,55 @@ confirm_action() {
 }
 
 # ------------------------------------------------------------------------------
+# CUPS-PDF Driver / PPD & PostScript Helpers
+# ------------------------------------------------------------------------------
+resolve_cups_pdf_driver_args() {
+    local candidate
+    local candidates=(
+        "/usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd"
+        "/usr/share/ppd/cups-pdf/CUPS-PDF_noopt.ppd"
+        "/usr/share/ppd/cups-pdf/CUPS-PDF.ppd"
+        "/usr/share/cups/model/CUPS-PDF_opt.ppd"
+        "/usr/share/cups/model/CUPS-PDF.ppd"
+    )
+
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "${candidate}" ]]; then
+            driver_args=("-P" "${candidate}")
+            return 0
+        fi
+    done
+
+    local found_ppd=""
+    found_ppd="$(find /usr/share/ppd /usr/share/cups/model -iname '*cups-pdf*.ppd' 2>/dev/null | sort | head -n 1 || true)"
+    if [[ -n "${found_ppd}" && -f "${found_ppd}" ]]; then
+        driver_args=("-P" "${found_ppd}")
+        return 0
+    fi
+
+    if command -v lpinfo >/dev/null 2>&1; then
+        local model_id=""
+        model_id="$(lpinfo -m 2>/dev/null | awk '/CUPS-PDF_opt\.ppd|CUPS-PDF_noopt\.ppd|CUPS-PDF\.ppd|cups-pdf/ {print $1; exit}' || true)"
+        if [[ -n "${model_id}" ]]; then
+            driver_args=("-m" "${model_id}")
+            return 0
+        fi
+    fi
+
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        driver_args=("-P" "/usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd")
+        return 0
+    fi
+
+    return 1
+}
+
+escape_ps_string() {
+    local input="$1"
+    printf '%s' "${input}" | LC_ALL=C tr -cd '\040-\176' | sed -e 's/\\/\\\\/g' -e 's/(/\\(/g' -e 's/)/\\)/g'
+}
+
+# ------------------------------------------------------------------------------
 # Input Validation Helpers (No eval, strict character matching)
 # ------------------------------------------------------------------------------
 validate_queue_name() {
@@ -455,6 +504,13 @@ add_print_queue() {
             driver_args=("-m" "everywhere")
             ;;
         3)
+            if [[ "${device_uri}" == "cups-pdf:/"* ]]; then
+                print_warn "A Raw queue (-m raw) with 'cups-pdf:/' skips CUPS filters and often produces blank PDFs."
+                if ! confirm_action "Are you sure you want to use Raw mode on cups-pdf?" "n"; then
+                    print_warn "Queue creation aborted."
+                    return 0
+                fi
+            fi
             driver_args=("-m" "raw")
             ;;
         4)
@@ -468,10 +524,18 @@ add_print_queue() {
             driver_args=("-P" "${ppd_path}")
             ;;
         *)
-            # For cups-pdf or standard generic postscript
-            if [[ "${device_uri}" == "cups-pdf:/" ]]; then
-                # On Ubuntu, cups-pdf PPD is typically provided by printer-driver-cups-pdf
-                driver_args=("-v" "cups-pdf:/" "-E")
+            # For cups-pdf, bind the CUPS-PDF PPD so CUPS runs text/PDF/PS filters before Ghostscript
+            if [[ "${device_uri}" == "cups-pdf:/"* ]]; then
+                if ! resolve_cups_pdf_driver_args; then
+                    print_warn "Could not find a CUPS-PDF PPD file (is 'printer-driver-cups-pdf' installed?)."
+                    print_warn "Creating a cups-pdf queue without a PPD creates a Raw queue and produces blank PDFs."
+                    if confirm_action "Fall back to Generic PostScript driver (drv:///sample.drv/generic.ppd)?" "y"; then
+                        driver_args=("-m" "drv:///sample.drv/generic.ppd")
+                    else
+                        print_warn "Queue creation cancelled. Install CUPS packages (Menu Option 2) and retry."
+                        return 1
+                    fi
+                fi
             else
                 driver_args=("-m" "drv:///sample.drv/generic.ppd")
             fi
@@ -690,15 +754,17 @@ backup_cups_config() {
 
     local timestamp
     timestamp="$(date '+%Y%m%d_%H%M%S')"
+    local base_name
+    base_name="$(basename "${target_file}")"
     local backup_dest=""
 
     # Try system backup dir first if root or writable, else use local backup dir
     if [[ "$(id -u)" -eq 0 || -w "/etc/cups" ]]; then
         mkdir -p "${BACKUP_DIR}" 2>/dev/null || true
-        backup_dest="${BACKUP_DIR}/cupsd.conf.bak.${timestamp}"
+        backup_dest="${BACKUP_DIR}/${base_name}.bak.${timestamp}"
     else
         mkdir -p "${LOCAL_BACKUP_DIR}" 2>/dev/null || true
-        backup_dest="${LOCAL_BACKUP_DIR}/cupsd.conf.bak.${timestamp}"
+        backup_dest="${LOCAL_BACKUP_DIR}/${base_name}.bak.${timestamp}"
     fi
 
     if [[ "${DRY_RUN}" -eq 1 ]]; then
@@ -996,12 +1062,84 @@ show_status_and_jobs() {
 # ------------------------------------------------------------------------------
 # Safe Test Print Job (cups-pdf or real test queue only)
 # ------------------------------------------------------------------------------
+check_and_repair_cups_pdf_queue() {
+    local qname="$1"
+    local queue_uri=""
+    queue_uri="$(lpstat -v "${qname}" 2>/dev/null | sed -n 's/^device for [^:]*: //p' || true)"
+
+    if [[ "${queue_uri}" != "cups-pdf:/"* ]]; then
+        return 0
+    fi
+
+    local sudo_cmd=""
+    [[ "$(id -u)" -ne 0 ]] && sudo_cmd="sudo"
+
+    # 1. Check if queue is raw / missing PPD (major cause of blank PDFs)
+    local queue_opts=""
+    queue_opts="$(lpoptions -p "${qname}" 2>/dev/null || true)"
+    local missing_ppd=0
+    if [[ "${queue_opts}" == *"Local Raw Printer"* ]]; then
+        missing_ppd=1
+    elif [[ -d /etc/cups/ppd && -r /etc/cups/ppd && ! -f "/etc/cups/ppd/${qname}.ppd" ]]; then
+        missing_ppd=1
+    fi
+
+    if [[ "${missing_ppd}" -eq 1 ]]; then
+        print_warn "Queue '${qname}' uses 'cups-pdf:/' without a PPD (Raw mode)."
+        print_warn "Raw cups-pdf queues skip text/PDF filters and often produce blank PDFs."
+        if confirm_action "Attach the CUPS-PDF PPD to '${qname}' now?" "y"; then
+            local driver_args=()
+            if ! resolve_cups_pdf_driver_args; then
+                print_warn "CUPS-PDF PPD not found on disk; falling back to Generic PostScript PPD."
+                driver_args=("-m" "drv:///sample.drv/generic.ppd")
+            fi
+            local fix_cmd=()
+            if [[ -n "${sudo_cmd}" ]]; then
+                fix_cmd=("${sudo_cmd}" lpadmin -p "${qname}" "${driver_args[@]}")
+            else
+                fix_cmd=(lpadmin -p "${qname}" "${driver_args[@]}")
+            fi
+            run_command_safely "Attach PPD to ${qname}" "${fix_cmd[@]}"
+        fi
+    fi
+
+    # 2. Check /etc/cups/cups-pdf.conf for deprecated Ghostscript .setpdfwrite flag
+    local cups_pdf_conf="/etc/cups/cups-pdf.conf"
+    if [[ -r "${cups_pdf_conf}" ]] && grep -Eq '^[[:space:]]*GSCall.*\.setpdfwrite' "${cups_pdf_conf}" 2>/dev/null; then
+        print_warn "Detected deprecated '.setpdfwrite' in '${cups_pdf_conf}'."
+        print_warn "Modern Ghostscript (9.54+ / 10.x on Ubuntu 22.04/24.04) fails on '.setpdfwrite' and writes blank PDFs."
+        if confirm_action "Back up '${cups_pdf_conf}' and remove '-c .setpdfwrite'?" "y"; then
+            backup_cups_config "${cups_pdf_conf}"
+            local temp_pdf_conf
+            temp_pdf_conf="$(mktemp /tmp/cups_pdf_conf.XXXXXX)"
+            sed -E 's/[[:space:]]*-c[[:space:]]+\.setpdfwrite//g; s/[[:space:]]+\.setpdfwrite//g' "${cups_pdf_conf}" > "${temp_pdf_conf}"
+            if [[ -s "${temp_pdf_conf}" ]]; then
+                if [[ -n "${sudo_cmd}" ]]; then
+                    run_command_safely "Update ${cups_pdf_conf}" "${sudo_cmd}" cp "${temp_pdf_conf}" "${cups_pdf_conf}"
+                else
+                    run_command_safely "Update ${cups_pdf_conf}" cp "${temp_pdf_conf}" "${cups_pdf_conf}"
+                fi
+                if command -v systemctl >/dev/null 2>&1 && confirm_action "Restart cups.service to apply changes?" "y"; then
+                    if [[ -n "${sudo_cmd}" ]]; then
+                        run_command_safely "Restart cups" "${sudo_cmd}" systemctl restart cups
+                    else
+                        run_command_safely "Restart cups" systemctl restart cups
+                    fi
+                fi
+            else
+                print_error "Failed to rewrite '${cups_pdf_conf}'. Original file preserved."
+            fi
+            rm -f "${temp_pdf_conf}"
+        fi
+    fi
+}
+
 submit_safe_test_job() {
     printf "\n=== Submit Safe Test Print Job ===\n"
     print_info "NOTE: To prevent unexpected output on production hardware,"
     print_info "test jobs should target the virtual PDF queue ('cups-pdf') or an explicit test queue."
 
-    printf "Enter target Queue Name (e.g., 'Virtual-PDF' or test queue): "
+    printf "Enter target Queue Name (e.g., 'Lab-PDF-Spooler' or test queue): "
     local qname
     read -r qname
     if ! validate_queue_name "${qname}"; then
@@ -1014,26 +1152,86 @@ submit_safe_test_job() {
             print_error "Queue '${qname}' is not recognized by CUPS."
             return 1
         fi
+        check_and_repair_cups_pdf_queue "${qname}"
     fi
 
-    printf "Test banner content: 'CUPS Toolkit Test Print Job at %s'\n" "$(date)"
-    if ! confirm_action "Submit this safe test banner to queue '${qname}'?" "y"; then
+    printf "\nSelect Test Job Format:\n"
+    printf "  1) Formatted PostScript Test Page [Recommended - bypasses texttopdf font bugs]\n"
+    printf "  2) Plain Text Test Page\n"
+    printf "Choice [1-2, default 1]: "
+    local fmt_choice
+    read -r fmt_choice
+
+    local now_str
+    now_str="$(date)"
+    local host_str
+    host_str="$(hostname 2>/dev/null || echo 'localhost')"
+
+    printf "Test banner timestamp: %s\n" "${now_str}"
+    if ! confirm_action "Submit this safe test page to queue '${qname}'?" "y"; then
         print_info "Test job cancelled."
         return 0
     fi
 
     if [[ "${DRY_RUN}" -eq 1 ]]; then
-        print_dry_run "Would submit test page via: printf 'CUPS Test Job...' | lp -d '${qname}' -t 'CUPS-Test-Page'"
+        if [[ "${fmt_choice}" == "2" ]]; then
+            print_dry_run "Would submit plain text test page via: lp -d '${qname}' -t 'CUPS-Test-Page'"
+        else
+            print_dry_run "Would submit PostScript test page via: lp -d '${qname}' -t 'CUPS-Test-Page'"
+        fi
         return 0
     fi
 
-    local job_output
-    job_output="$(printf "=== CUPS Toolkit Test Print Job ===\nTarget Queue: %s\nTimestamp: %s\nHost: %s\nUser: %s\nStatus: OS Course Verification\n" \
-        "${qname}" "$(date)" "$(hostname 2>/dev/null || echo 'localhost')" "${USER}" | lp -d "${qname}" -t "CUPS-Test-Page" 2>&1)"
+    local job_output=""
+    local lp_status=0
+    if [[ "${fmt_choice}" == "2" ]]; then
+        job_output="$(printf "=== CUPS Toolkit Test Print Job ===\nTarget Queue: %s\nTimestamp: %s\nHost: %s\nUser: %s\nStatus: OS Course Verification\n" \
+            "${qname}" "${now_str}" "${host_str}" "${USER}" | lp -d "${qname}" -t "CUPS-Test-Page" 2>&1)"
+        lp_status=$?
+    else
+        local ps_qname ps_now ps_host ps_user
+        ps_qname="$(escape_ps_string "${qname}")"
+        ps_now="$(escape_ps_string "${now_str}")"
+        ps_host="$(escape_ps_string "${host_str}")"
+        ps_user="$(escape_ps_string "${USER}")"
 
-    if [[ $? -eq 0 ]]; then
+        job_output="$(printf '%s\n' \
+            '%!PS-Adobe-3.0' \
+            '%%Title: CUPS Toolkit Test Print Job' \
+            '%%Creator: CUPS Print Server Toolkit' \
+            '%%Pages: 1' \
+            '%%BoundingBox: 0 0 612 792' \
+            '%%EndComments' \
+            '%%Page: 1 1' \
+            '/Helvetica-Bold findfont 18 scalefont setfont' \
+            '72 730 moveto' \
+            '(CUPS Print Server Toolkit - Test Print Page) show' \
+            'newpath 72 715 moveto 520 715 lineto 1 setlinewidth stroke' \
+            '/Helvetica findfont 12 scalefont setfont' \
+            '72 685 moveto' \
+            "(Target Queue : ${ps_qname}) show" \
+            '72 665 moveto' \
+            "(Timestamp    : ${ps_now}) show" \
+            '72 645 moveto' \
+            "(Server Host  : ${ps_host}) show" \
+            '72 625 moveto' \
+            "(Submitted By : ${ps_user}) show" \
+            '72 605 moveto' \
+            '(Status       : Operating Systems Course Verification) show' \
+            '/Courier findfont 10 scalefont setfont' \
+            '72 565 moveto' \
+            '(If you can read this page, the CUPS spooler, filter chain,) show' \
+            '72 550 moveto' \
+            '(and printer backend are working properly.) show' \
+            'showpage' \
+            '%%EOF' | lp -d "${qname}" -t "CUPS-Test-Page" 2>&1)"
+        lp_status=$?
+    fi
+
+    if [[ "${lp_status}" -eq 0 ]]; then
         print_success "Job submitted: ${job_output}"
-        print_info "If using cups-pdf, the resulting PDF will be placed in ~/PDF or /var/spool/cups-pdf/${USER}/."
+        print_info "If using cups-pdf, check ~/PDF/ (or /var/spool/cups-pdf/${USER}/) after a few seconds."
+        print_info "If a generated PDF appears blank, check /var/log/cups/cups-pdf_log and /var/log/cups/error_log."
     else
         print_error "Failed to submit test job: ${job_output}"
     fi

@@ -111,10 +111,12 @@
   ```bash
   lpstat -p Lab-PDF-Spooler
   lpstat -v Lab-PDF-Spooler
+  lpoptions -p Lab-PDF-Spooler | tr ' ' '\n' | grep 'printer-make-and-model'
   ```
 - **Validation Criteria**:
   - Output displays: `printer Lab-PDF-Spooler is idle. enabled since ...`.
   - Device URI is bound to `cups-pdf:/`.
+  - `printer-make-and-model` reflects `Generic CUPS-PDF Printer` (not `Local Raw Printer`).
 
 ---
 

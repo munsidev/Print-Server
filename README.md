@@ -376,6 +376,7 @@ The toolkit strictly enforces safe network sharing (Option 7):
 | Issue | Cause | Resolution Command |
 |---|---|---|
 | `bash: ./cups-toolkit.sh: Permission denied` | Execute bit not set | `chmod +x cups-toolkit.sh` |
+| Printed PDF is blank (`cups-pdf`) | Queue missing `CUPS-PDF` PPD (created as `Local Raw Printer`), `texttopdf` font failure, or deprecated `.setpdfwrite` in `/etc/cups/cups-pdf.conf` | Run Option 9 (auto-detects & repairs raw `cups-pdf` queues and `.setpdfwrite`), or bind PPD manually: `sudo lpadmin -p <queue> -P /usr/share/ppd/cups-pdf/CUPS-PDF_opt.ppd` |
 | `lpstat: Bad file descriptor` or `No server` | CUPS daemon is stopped | `sudo systemctl restart cups` |
 | `client-error-not-authorized` | User lacks administrative rights | Add user to `lpadmin` group: `sudo usermod -aG lpadmin $USER` |
 | Job stuck in queue | Queue is paused or backend failed | Resume queue: `sudo cupsenable <queue>` or check logs: `sudo journalctl -u cups -e` |
